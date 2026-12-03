@@ -71,6 +71,17 @@ func runCloseProxiedServer(cmd *cobra.Command, ctx context.Context, args []strin
 	}
 	defer uw.Close(ctx)
 
+	if err := checkIssueBatch(ctx, "close", args, func(id string) (*types.Issue, error) {
+		issue, err := resolveProxiedWriteCheckIssue(ctx, uw, id)
+		if issue != nil && validateIssueClosable(id, issue, in.force) != nil {
+			return nil, nil
+		}
+		return issue, err
+	}, writeCheckClose(reasons)); err != nil {
+		uw.Close(ctx)
+		os.Exit(1)
+	}
+
 	outcomes := make([]closeProxiedOutcome, 0, len(args))
 	closedIssues := []*types.Issue{}
 	for i, id := range args {

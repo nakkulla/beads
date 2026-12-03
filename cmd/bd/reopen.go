@@ -48,6 +48,13 @@ issues always return an array.`,
 		if store == nil {
 			return HandleErrorWithHint("database not initialized", diagHint())
 		}
+		if err := checkIssueBatch(ctx, "reopen", args, func(id string) (*types.Issue, error) {
+			return resolveWriteCheckIssue(ctx, id)
+		}, writeCheckReopen(func(status types.Status) bool {
+			return status != types.StatusOpen
+		})); err != nil {
+			return err
+		}
 		for _, id := range args {
 			// Resolve with prefix routing (supports cross-rig reopens like `bd reopen xe-5ls`)
 			result, err := resolveAndGetIssueForMutation(ctx, store, id)

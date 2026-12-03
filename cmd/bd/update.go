@@ -322,6 +322,11 @@ use --set-metadata-json for intentional typed JSON values.`,
 		}
 
 		ctx := rootCtx
+		if file := writeCheckExecutable(); file != "" {
+			if err := checkDirectUpdate(ctx, file, args, updates, claimFlag, clearDeferStatus); err != nil {
+				return err
+			}
+		}
 
 		updatedIssues := []*types.Issue{}
 		var firstUpdatedID string // Track first successful update for last-touched

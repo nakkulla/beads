@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/storage/dberrors"
 	"github.com/steveyegge/beads/internal/storage/domain"
 	"github.com/steveyegge/beads/internal/storage/uow"
 	"github.com/steveyegge/beads/internal/types"
@@ -108,6 +109,16 @@ func runCreateProxiedSingle(_ *cobra.Command, ctx context.Context, in createInpu
 
 	// Load create context (read-only) to validate input before the write tx.
 	configUW, cctx := proxiedOpenUOW(ctx)
+	checkFile := writeCheckExecutable()
+	checkLabels := in.labels
+	if checkFile != "" && in.parentID != "" && !in.noInheritLabels {
+		inherited, err := proxiedWriteCheckLabels(ctx, configUW, in.parentID, in.ephemeral)
+		if err != nil && !dberrors.IsTableNotExist(err) {
+			configUW.Close(ctx)
+			FatalError("create: read parent labels for inheritance from %s: %v", in.parentID, err)
+		}
+		checkLabels = mergeCreateLabels(in.labels, inherited)
+	}
 	configUW.Close(ctx)
 
 	customTypes := resolveProxiedCustomTypes(cctx.CustomTypes)
@@ -135,6 +146,14 @@ func runCreateProxiedSingle(_ *cobra.Command, ctx context.Context, in createInpu
 		WaitsFor:                waitsFor,
 		DiscoveredFromParent:    discoveredFromParent(in.deps),
 		ForcePrefix:             in.force,
+	}
+
+	if checkFile != "" {
+		checkIssue := *issue
+		checkIssue.Labels = checkLabels
+		if err := checkCreateWithFile(ctx, checkFile, "", []*types.Issue{&checkIssue}); err != nil {
+			os.Exit(1)
+		}
 	}
 
 	var result domain.CreateIssueResult
@@ -290,6 +309,18 @@ func runCreateProxiedMarkdown(_ *cobra.Command, ctx context.Context, in createIn
 		})
 	}
 
+	if file := writeCheckExecutable(); file != "" {
+		issues := make([]*types.Issue, 0, len(paramsList))
+		for _, params := range paramsList {
+			checkIssue := *params.Issue
+			checkIssue.Labels = params.Labels
+			issues = append(issues, &checkIssue)
+		}
+		if err := checkCreateWithFile(ctx, file, "", issues); err != nil {
+			os.Exit(1)
+		}
+	}
+
 	var result domain.CreateIssuesResult
 	if err := uow.RunInTxMsg(ctx, uowProvider, func(uw uow.UnitOfWork) (string, error) {
 		var e error
@@ -395,6 +426,9 @@ func runCreateProxiedGraph(_ *cobra.Command, ctx context.Context, in createInput
 		FatalError("invalid graph plan: %v", err)
 	}
 
+	if err := checkGraphCreate(ctx, &plan, GraphApplyOptions{Ephemeral: in.ephemeral, NoHistory: in.noHistory}); err != nil {
+		os.Exit(1)
+	}
 	domainPlan := buildDomainGraphPlan(plan, in)
 
 	var result domain.GraphApplyResult

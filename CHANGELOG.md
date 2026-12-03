@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0-fork.3] - 2026-12-03
+
+### Added
+
+- Optional `BD_WRITE_CHECK` executable for reviewing versioned JSON before
+  issue writes and Git pre-commit/pre-push hooks. It can reject an entire
+  batch before any issue changes are applied.
+
 ## [1.2.0-fork.2] - 2026-09-30
 
 ### Fixed

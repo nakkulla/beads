@@ -32,6 +32,29 @@ func runUpdateProxiedServer(cmd *cobra.Command, ctx context.Context, args []stri
 		return
 	}
 
+	if file := writeCheckExecutable(); file != "" {
+		uw, err := uowProvider.NewUOW(ctx)
+		if err != nil {
+			FatalErrorRespectJSON("open unit of work: %v", err)
+		}
+		err = checkIssueBatchWithFile(ctx, file, "update", args, func(id string) (*types.Issue, error) {
+			return resolveProxiedWriteCheckIssue(ctx, uw, id)
+		}, func(_ int, issue *types.Issue) (map[string]any, error) {
+			if validateIssueUpdatable(issue.ID, issue) != nil {
+				return nil, nil
+			}
+			spec, err := buildUpdateSpecForIssue(issue, in)
+			if err != nil {
+				return nil, HandleErrorRespectJSON("%v", err)
+			}
+			return writeCheckUpdate(issue, spec.Fields, in)
+		})
+		uw.Close(ctx)
+		if err != nil {
+			os.Exit(1)
+		}
+	}
+
 	jsonOut, _ := cmd.Flags().GetBool("json")
 	var updated []*types.Issue
 	var anyUpdated bool

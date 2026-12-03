@@ -39,6 +39,15 @@ func runReopenProxiedServer(cmd *cobra.Command, ctx context.Context, args []stri
 	}
 	defer uw.Close(ctx)
 
+	if err := checkIssueBatch(ctx, "reopen", args, func(id string) (*types.Issue, error) {
+		return resolveProxiedWriteCheckIssue(ctx, uw, id)
+	}, writeCheckReopen(func(status types.Status) bool {
+		return status == types.StatusClosed
+	})); err != nil {
+		uw.Close(ctx)
+		os.Exit(1)
+	}
+
 	outcomes := make([]reopenProxiedOutcome, 0, len(args))
 	reopenedIssues := []*types.Issue{}
 	hasError := false

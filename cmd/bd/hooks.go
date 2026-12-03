@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1306,6 +1307,10 @@ func resetHooksPathIfBeadsManaged() error {
 // runChainedHook runs a .old hook if it exists. Returns the exit code.
 // If the hook doesn't exist, returns 0 (success).
 func runChainedHook(hookName string, args []string) int {
+	return runChainedHookWithInput(hookName, args, os.Stdin)
+}
+
+func runChainedHookWithInput(hookName string, args []string, stdin io.Reader) int {
 	// Get the hooks directory from common dir (hooks are shared across worktrees)
 	hooksDir, err := git.GetGitHooksDir()
 	if err != nil {
@@ -1337,7 +1342,7 @@ func runChainedHook(hookName string, args []string) int {
 	cmd := exec.Command(oldHookPath, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
+	cmd.Stdin = stdin
 
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -1557,9 +1562,9 @@ func runPostMergeHook() int {
 
 // runPrePushHook runs chained hooks before push.
 // Returns 0 to allow push, non-zero to block.
-func runPrePushHook(args []string) int {
+func runPrePushHook(args []string, stdin io.Reader) int {
 	// Run chained hook first (if exists)
-	if exitCode := runChainedHook("pre-push", args); exitCode != 0 {
+	if exitCode := runChainedHookWithInput("pre-push", args, stdin); exitCode != 0 {
 		return exitCode
 	}
 	return 0
@@ -1696,11 +1701,18 @@ installed bd version - upgrading bd automatically updates hook behavior.`,
 		var exitCode int
 		switch hookName {
 		case "pre-commit":
+			if _, err := checkGitWrite(cmd.Context(), hookName, hookArgs); err != nil {
+				return err
+			}
 			exitCode = runPreCommitHook()
 		case "post-merge":
 			exitCode = runPostMergeHook()
 		case "pre-push":
-			exitCode = runPrePushHook(hookArgs)
+			stdin, err := checkGitWrite(cmd.Context(), hookName, hookArgs)
+			if err != nil {
+				return err
+			}
+			exitCode = runPrePushHook(hookArgs, stdin)
 		case "post-checkout":
 			exitCode = runPostCheckoutHook(hookArgs)
 		case "prepare-commit-msg":

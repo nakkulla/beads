@@ -563,6 +563,13 @@ var createCmd = &cobra.Command{
 			// If error getting parent or parent has no source_repo, continue with default
 		}
 
+		var checkRigRoot string
+		if repoPath != "." && !remotecache.IsRemoteURL(repoPath) {
+			checkRigRoot = routing.ExpandPath(repoPath)
+		}
+		if err := checkCreate(ctx, checkRigRoot, issue); err != nil {
+			return err
+		}
 		if err := store.CreateIssue(ctx, issue, actor); err != nil {
 			return HandleError("%v", err)
 		}

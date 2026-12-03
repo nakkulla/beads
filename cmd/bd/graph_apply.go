@@ -276,6 +276,9 @@ func createIssuesFromGraph(planFile string, dryRun bool, opts GraphApplyOptions)
 		return emitGraphApplyDryRun(&plan)
 	}
 
+	if err := checkGraphCreate(rootCtx, &plan, opts); err != nil {
+		return err
+	}
 	result, err := executeGraphApply(rootCtx, &plan, opts)
 	if err != nil {
 		return HandleErrorRespectJSON("graph create: %v", err)

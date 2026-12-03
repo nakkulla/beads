@@ -103,6 +103,22 @@ or --claim-next instead returns one keyed envelope, including empty result keys.
 			resolvedIDs = append(resolvedIDs, r.ResolvedID)
 		}
 
+		if file := writeCheckExecutable(); file != "" {
+			check := writeCheckClose(reasons)
+			var changes []writeCheckIssue
+			for i, result := range results {
+				if result.Issue != nil && validateIssueClosable(result.ResolvedID, result.Issue, force) == nil {
+					change, _ := check(i, result.Issue)
+					changes = append(changes, writeCheckChange(result.Issue, change))
+				}
+			}
+			if len(changes) > 0 {
+				if err := runWriteCheck(ctx, file, writeCheckRequest{Kind: "close", Issues: changes}); err != nil {
+					return err
+				}
+			}
+		}
+
 		// Track which stores were mutated so routed closes can commit before
 		// cleanup closes the routed handle. Deduped by pointer.
 		mutatedStores := map[storage.DoltStorage][]string{}

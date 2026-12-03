@@ -376,6 +376,9 @@ func createIssuesFromMarkdown(_ *cobra.Command, filepath string) error {
 		issues = append(issues, issue)
 	}
 
+	if err := checkCreate(ctx, "", issues...); err != nil {
+		return err
+	}
 	if err := store.CreateIssues(ctx, issues, actor); err != nil {
 		return HandleError("creating issues from markdown: %v", err)
 	}

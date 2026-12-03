@@ -214,6 +214,13 @@ type VersionChange struct {
 // versionChanges contains agent-actionable changes for recent versions
 var versionChanges = []VersionChange{
 	{
+		Version: "1.2.0-fork.3",
+		Date:    "2026-12-03",
+		Changes: []string{
+			"NEW: BD_WRITE_CHECK can inspect and reject issue writes and Git pre-commit/pre-push hooks.",
+		},
+	},
+	{
 		Version: "1.2.0-fork.2",
 		Date:    "2026-09-30",
 		Changes: []string{
