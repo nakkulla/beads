@@ -20,12 +20,12 @@ scope:
 - 다른 호출자: 같은 탐색을 `IsCrossPrefixTarget`과 `ValidateExternalDepTarget`도 쓴다. 막는 외부 의존이 없는 herdr의 유일한 경고 2줄(2026-12-10 01:59:29)은 `discovered-from` 외부 의존 `herdr-wms → UI-tq32` 생성 시각과 같다. 그래서 수정은 `ready` 경로가 아니라 탐색 함수 자체에 둔다.
 - 호출 빈도: beads-ui가 각 저장소에 `bd --sandbox ready`를 주기적으로 불러 시간당 약 9,500줄, 하루 약 68MB가 쌓인다(출처 beads-osu 본문 측정).
 - 대체 질의: `SELECT table_schema FROM information_schema.tables WHERE table_name='config'`는 같은 서버에서 25개 스키마 이름(`ProjectVault`처럼 대소문자 보존)을 돌려줬고 경고를 남기지 않았다. `bd sql` 호출 기준 소요 시간은 `SHOW DATABASES`와 같은 0.30~0.34초다.
-- 기존 시험 `external_resolution_test.go`의 `expectDiscovery`는 `SHOW DATABASES`를 포함한 탐색 질의 순서를 sqlmock으로 고정한다. `external_discovery_test.go`도 이 도우미를 쓴다. 실제 Dolt 서버로 교차 DB 탐색을 시험하는 코드는 없다.
+- 기존 시험 `external_resolution_test.go`의 `expectDiscovery`는 `SHOW DATABASES`를 포함한 탐색 질의 순서를 sqlmock으로 고정한다. `external_discovery_test.go`도 이 도우미를 쓴다. 실제 Dolt 컨테이너로 탐색을 거치는 시험은 `internal/storage/domain/db/issue_usecase_test.go`의 `mixedDepTargetClassification` 하나다(다른 접두사 의존 대상 추가 → `unknown prefix` 판정, 호출 경로 `dependency.go`의 `pickDepTargetColumn`). 서버 경고 줄 수를 재는 시험은 없다.
 
 ## 변경
 
 1. `discoverPrefixMap`의 후보 DB 나열을 `SHOW DATABASES`에서 `information_schema.tables`의 `table_name = 'config'` 스키마 목록으로 바꾼다. `config` 테이블이 없는 DB는 후보에 들어가지 않아 조회하지 않는다.
-2. 나머지 동작은 그대로 둔다. 자기 DB 제외, `externalDBNameRE` 허용 목록, `issue_prefix`가 없거나 비거나 자기 접두사와 같은 DB 제외, 같은 접두사를 둘 이상이 주장할 때의 `ambiguous` 처리, 이름 정렬이 그 대상이다. 목록 조회 자체가 실패하면 지금처럼 오류를 돌려주고 호출자는 막는 쪽으로 처리한다(fail-closed).
+2. 나머지 동작은 그대로 둔다. 자기 DB 제외, `externalDBNameRE` 허용 목록, `issue_prefix`가 없거나 비거나 자기 접두사와 같은 DB 제외, 같은 접두사를 둘 이상이 주장할 때의 `ambiguous` 처리, 이름 정렬이 그 대상이다. 목록 조회 자체가 실패하면 지금처럼 오류를 돌려주고, 호출자별 처리도 지금과 같다. `bd ready`의 `resolveExternalRefs`는 모든 외부 참조를 막힘으로 두고(fail-closed), `ValidateExternalDepTarget`은 오류를 돌려주고, `IsCrossPrefixTarget`은 `false`를 돌려준다.
 3. `readIssuePrefix`의 오류 흡수는 유지한다. 나열과 조회 사이에 DB가 지워지는 경합 같은 드문 경우에 탐색 전체가 실패하지 않게 하기 위해서다.
 4. 함수 주석(`discoverPrefixMap`, `readIssuePrefix`, `listDatabases`의 대체 함수)을 새 나열 방식에 맞춘다.
 
@@ -33,15 +33,15 @@ scope:
 
 ## 검증
 
-- 실패 먼저 시험: `config` 테이블이 없는 DB가 서버에 있어도 탐색이 그 DB에 `config` 조회를 보내지 않음을 고정한다. sqlmock에서 후보 나열 질의가 `config`가 있는 DB만 돌려주고, 그 밖의 질의(`SHOW DATABASES`, 목록에 없는 DB의 `config` 조회)는 예상 밖 질의로 실패하게 한다. 수정 전 코드에서 이 시험이 실패함을 확인하고 기록한다. 오류를 삼키는 `readIssuePrefix` 때문에 "조회 기대를 빼기만 한" 시험은 수정 전에도 통과할 수 있으므로, 예상 밖 질의가 시험을 실패시키는지 확인한다.
-- `expectDiscovery`를 새 질의 순서로 고친 뒤 기존 외부 의존 시험(`TestResolveExternalRefs_*`, `TestIsCrossPrefixTarget_*`, `TestValidateExternalDepTarget`, `TestResolveReadyExternalBlocks_*`)이 판정을 바꾸지 않고 통과한다. 목록 조회 실패 시 막는 쪽 처리 시험(`TestResolveExternalRefs_DiscoveryFailureFailsClosed`)은 새 나열 질의의 실패로 옮긴다.
-- 일회용 서버 재현: 임시 디렉터리에 dolt sql-server를 따로 띄우고(공유 서버 13307과 그 설정은 건드리지 않는다), bd rig 두 개(A, B)를 만든 뒤 A에 B 이슈를 가리키는 막는 외부 의존을 하나 둔다. A에서 수정 전 바이너리와 수정 후 바이너리로 `bd ready --json`을 각각 5번 부르고, 그 서버 로그의 `table not found: config` 줄 수를 센다. 수정 전 10줄, 수정 후 0줄이어야 한다. B 이슈가 열려 있을 때와 닫혔을 때 두 바이너리의 `ready` 결과(막힘 여부)가 같아야 한다. 명령과 줄 수를 완료 보고서에 남긴다.
+- 실패 먼저 시험: `config` 테이블이 없는 DB가 서버에 있어도 탐색이 그 DB에 `config` 조회를 보내지 않음을 고정한다. sqlmock은 예상 밖 질의에 오류만 돌려주고 `readIssuePrefix`가 그 오류를 삼키므로, 예상 목록만으로는 그런 조회를 잡지 못한다. 그래서 시험은 `DBTX`를 감싸 실제로 보낸 질의 문장을 모두 기록하고, `mysql`·`information_schema`처럼 `config`가 없는 DB를 가리키는 `config` 조회가 하나도 없음을 단언한다. 시험 속 서버에는 `config`가 있는 rig와 없는 DB(`mysql`, `information_schema`)가 함께 있다. 가짜 DB는 순서와 무관하게 `SHOW DATABASES`(모든 DB)와 새 나열 질의(`config`가 있는 DB만)에 모두 답한다. 한쪽에만 답하면 수정 전 코드가 나열에서 실패해 조회까지 가지 않고 단언이 공허하게 통과하기 때문이다. 같은 시험이 탐색 성공과 rig 접두사 매핑도 함께 단언한다. 수정 전 코드에서 이 시험이 `config` 없는 DB 조회 단언으로 실패함을 확인하고 기록한다.
+- `expectDiscovery`를 새 질의 순서로 고친 뒤 기존 외부 의존 시험(`TestResolveExternalRefs_*`, `TestIsCrossPrefixTarget_*`, `TestValidateExternalDepTarget`, `TestResolveReadyExternalBlocks_*`)이 판정을 바꾸지 않고 통과한다. 목록 조회 실패 시 막는 쪽 처리 시험(`TestResolveExternalRefs_DiscoveryFailureFailsClosed`)은 새 나열 질의의 실패로 옮긴다. 실제 Dolt 컨테이너에서 새 나열 질의가 동작함은 기존 `mixedDepTargetClassification`이 통과하는 것으로 확인한다.
+- 일회용 서버 재현: 임시 디렉터리에 dolt sql-server를 따로 띄우고(공유 서버 13307과 그 설정은 건드리지 않는다), bd rig 두 개(A, B)를 만든 뒤 A에 B 이슈를 가리키는 막는 외부 의존을 하나 둔다. A에서 수정 전 바이너리와 수정 후 바이너리로 `bd ready --json`을 각각 5번 부르고, 그 서버 로그의 `table not found: config` 줄 수를 센다. 수정 전에는 호출마다 그 서버의 `config` 없는 DB 수만큼(보통 2줄) 쌓이고, 수정 후에는 0줄이어야 한다. B 이슈가 열려 있을 때와 닫혔을 때 두 바이너리의 `ready` 결과(막힘 여부)가 같아야 한다. 명령과 줄 수를 완료 보고서에 남긴다.
 - `make test`가 통과한다.
 
 ## 착지 뒤 확인
 
 1. 이 수정이 든 포크 릴리스가 설치되고 beads-ui가 그 바이너리를 쓰기 시작할 때까지 공유 서버 로그는 줄지 않는다. 현재 beads-ui는 판본이 고정된 `1.2.0-fork.3/bd` 경로를 부른다.
-2. 새 판본이 설치되면 10분 동안 `dolt-server.err`에 새로 추가된 `table not found: config` 줄을 센다(크기를 먼저 적고 그 뒤 바이트만 센다). 0줄이면 성공이다. 줄이 남으면 해당 줄의 `connectionDb`와 그 시각의 bd 판본을 확인해 다른 발생원인지 가린다.
+2. 새 판본이 설치되면 `dolt-server.err` 크기를 먼저 적고, 10분 동안 새로 추가된 바이트에서 `table not found: config` 줄을 센다. 그 구간 안에 막는 외부 의존이 있는 rig(예: dotfiles, beads_ui)에서 beads-ui가 쓰는 새 바이너리로 `bd ready --json`을 한 번 이상 성공시킨다. 실행한 판본·rig와 경고 증가량을 함께 기록하고, 증가량 0이면 성공이다. 줄이 남으면 해당 줄의 `connectionDb`와 그 시각의 bd 판본을 확인해 다른 발생원인지 가린다.
 3. 이 확인은 Worker 완료 조건이 아니다. 이 저장소에는 아직 `repo-ops/config.toml`의 `[deploy]` 선언이 없어 착지 뒤 자동 경로가 없다(발행 자동화는 beads-e6y가 만든다). 그래서 구현 세션은 완료 보고서 `남은 것`에 위 2단계를 운영자 인계로 적고, 릴리스 설치 뒤 운영자가 한다.
 
 ## 결정 (ADR 후보)
