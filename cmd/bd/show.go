@@ -462,13 +462,13 @@ array. Use --fields to project IssueDetails JSON fields in the requested order.`
 			maybeShowTip(store)
 		} else {
 			if len(args) > 0 {
-				SetLastTouchedID(args[0])
+				markShown(cmd, args[0])
 			}
 			return SilentExit()
 		}
 
 		if len(args) > 0 {
-			SetLastTouchedID(args[0])
+			markShown(cmd, args[0])
 		}
 		return nil
 	},
@@ -664,4 +664,16 @@ func resolveCurrentIssueID(ctx context.Context) string {
 
 	// 3. Last touched issue (fallback)
 	return GetLastTouchedID()
+}
+
+// markShown records the shown issue as the last touched one, unless the caller
+// passed --sandbox explicitly. A server that polls with `bd --sandbox show`
+// watches .beads for human edits, and a read that rewrites last-touched looks
+// like one. Auto-detected sandboxes keep recording: agents there still rely on
+// `bd update` and `bd close` without an ID.
+func markShown(cmd *cobra.Command, issueID string) {
+	if sandboxMode && cmd.Root().PersistentFlags().Changed("sandbox") {
+		return
+	}
+	SetLastTouchedID(issueID)
 }
