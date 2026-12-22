@@ -2,6 +2,8 @@ package issueops
 
 import (
 	"context"
+	"database/sql"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -199,5 +201,71 @@ func TestPrefixDiscoveryUncachedOptionsRediscover(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("uncached options must discover per call: %v", err)
+	}
+}
+
+// recordingTx records every statement sent through a DBTX. readIssuePrefix
+// swallows query errors, so sqlmock expectations alone cannot reveal an
+// unwanted probe; the recorded statements can.
+type recordingTx struct {
+	DBTX
+	queries []string
+}
+
+func (r *recordingTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	r.queries = append(r.queries, query)
+	return r.DBTX.ExecContext(ctx, query, args...)
+}
+
+func (r *recordingTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	r.queries = append(r.queries, query)
+	return r.DBTX.QueryContext(ctx, query, args...)
+}
+
+func (r *recordingTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	r.queries = append(r.queries, query)
+	return r.DBTX.QueryRowContext(ctx, query, args...)
+}
+
+// TestPrefixDiscoverySkipsDatabasesWithoutConfig locks that discovery never
+// probes config on a database that has no such table: the server logs a warning
+// for each failed probe even though the client ignores the error.
+func TestPrefixDiscoverySkipsDatabasesWithoutConfig(t *testing.T) {
+	t.Parallel()
+	mock, tx := newResolverMock(t)
+	mock.MatchExpectationsInOrder(false)
+	mock.ExpectQuery(currentDBQueryRegex).
+		WillReturnRows(sqlmock.NewRows([]string{"DATABASE()"}).AddRow("beads"))
+	// Answer both ways of listing databases, so an implementation that lists
+	// everything reaches the probes instead of failing at the listing. One of
+	// the two is always left unused, hence no ExpectationsWereMet below.
+	mock.ExpectQuery(`SHOW DATABASES`).
+		WillReturnRows(sqlmock.NewRows([]string{"Database"}).
+			AddRow("beads").AddRow("dotfiles").AddRow("information_schema").AddRow("mysql"))
+	mock.ExpectQuery(configSchemasRegex).
+		WillReturnRows(sqlmock.NewRows([]string{"table_schema"}).
+			AddRow("beads").AddRow("dotfiles"))
+	mock.ExpectQuery(selfPrefixQueryRegex).WithArgs("issue_prefix").
+		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow("beads"))
+	mock.ExpectQuery("SELECT value FROM .dotfiles..config").
+		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow("dotfiles"))
+
+	rec := &recordingTx{DBTX: tx}
+	m, err := discoverPrefixMap(context.Background(), rec)
+	if err != nil {
+		t.Fatalf("discoverPrefixMap: %v", err)
+	}
+	for _, q := range rec.queries {
+		for _, db := range []string{"mysql", "information_schema"} {
+			if strings.Contains(strings.ReplaceAll(q, "`", ""), db+".config") {
+				t.Errorf("probed config on %s, which has no config table: %s", db, q)
+			}
+		}
+	}
+	if want := map[string]string{"dotfiles": "dotfiles"}; !reflect.DeepEqual(m.byPrefix, want) {
+		t.Errorf("byPrefix = %v, want %v", m.byPrefix, want)
+	}
+	if m.selfPrefix != "beads" {
+		t.Errorf("selfPrefix = %q, want beads", m.selfPrefix)
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 const (
 	currentDBQueryRegex    = `SELECT DATABASE\(\)`
-	showDatabasesRegex     = `SHOW DATABASES`
+	configSchemasRegex     = `SELECT DISTINCT table_schema FROM information_schema\.tables WHERE table_name = 'config'`
 	selfPrefixQueryRegex   = "SELECT value FROM config WHERE"
 	closedIssuesQueryRegex = `SELECT id FROM .*\.issues WHERE status = 'closed'`
 	refCollectRegex        = `SELECT DISTINCT depends_on_external FROM`
@@ -33,8 +33,9 @@ func newResolverMock(t *testing.T) (sqlmock.Sqlmock, DBTX) {
 type rig struct{ db, prefix string }
 
 // expectDiscovery queues the exact query sequence discoverPrefixMap issues:
-// current database, database list, the local issue_prefix, then one
-// config.issue_prefix probe per foreign database in sorted name order.
+// current database, the list of databases that have a config table, the local
+// issue_prefix, then one config.issue_prefix probe per foreign database in
+// sorted name order.
 func expectDiscovery(mock sqlmock.Sqlmock, selfDB, selfPrefix string, others []rig) {
 	mock.ExpectQuery(currentDBQueryRegex).
 		WillReturnRows(sqlmock.NewRows([]string{"DATABASE()"}).AddRow(selfDB))
@@ -44,11 +45,11 @@ func expectDiscovery(mock sqlmock.Sqlmock, selfDB, selfPrefix string, others []r
 		names = append(names, o.db)
 	}
 	sort.Strings(names)
-	dbRows := sqlmock.NewRows([]string{"Database"})
+	dbRows := sqlmock.NewRows([]string{"table_schema"})
 	for _, n := range names {
 		dbRows.AddRow(n)
 	}
-	mock.ExpectQuery(showDatabasesRegex).WillReturnRows(dbRows)
+	mock.ExpectQuery(configSchemasRegex).WillReturnRows(dbRows)
 
 	mock.ExpectQuery(selfPrefixQueryRegex).WithArgs("issue_prefix").
 		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(selfPrefix))
@@ -174,7 +175,7 @@ func TestResolveExternalRefs_DiscoveryFailureFailsClosed(t *testing.T) {
 	mock, tx := newResolverMock(t)
 	mock.ExpectQuery(currentDBQueryRegex).
 		WillReturnRows(sqlmock.NewRows([]string{"DATABASE()"}).AddRow("beads"))
-	mock.ExpectQuery(showDatabasesRegex).WillReturnError(errors.New("access denied"))
+	mock.ExpectQuery(configSchemasRegex).WillReturnError(errors.New("access denied"))
 
 	refs := []string{"dotfiles-1tif"}
 	blocking, diags := resolveExternalRefs(context.Background(), tx, refs, ExternalResolverOptions{ServerMode: true})
