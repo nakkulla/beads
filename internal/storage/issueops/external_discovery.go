@@ -20,9 +20,9 @@ import (
 var externalDBNameRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // prefixMap is the discovered issue-prefix -> database mapping for the shared
-// Dolt server. It is built by querying every database's own config table for
-// issue_prefix, which bd records at rig creation, so no manual registration
-// exists to drift.
+// Dolt server. It is built by reading issue_prefix, which bd records at rig
+// creation, from every database that has a config table, so no manual
+// registration exists to drift.
 type prefixMap struct {
 	// byPrefix maps an unambiguously-owned issue prefix to its database name.
 	byPrefix map[string]string
@@ -118,20 +118,22 @@ func (o ExternalResolverOptions) prefixMap(ctx context.Context, tx DBTX) (*prefi
 	return o.discovery.get(ctx, tx)
 }
 
-// discoverPrefixMap enumerates the databases on the shared server and reads
-// each one's config.issue_prefix, producing the prefix -> database mapping
-// used by both external resolution and cross-prefix classification.
+// discoverPrefixMap enumerates the databases on the shared server that have
+// a config table and reads each one's config.issue_prefix, producing the
+// prefix -> database mapping used by both external resolution and cross-prefix
+// classification.
 //
-// Discovery is server-side only: a database that has no readable config table
-// (information_schema, mysql, a non-beads database) is skipped rather than
-// failing the whole map, while a failure to list databases at all is an error
-// the caller must treat as fail-closed.
+// Discovery is server-side only: a database without a config table
+// (information_schema, mysql, a non-beads database) is never probed, and one
+// whose config cannot be read is skipped rather than failing the whole map. A
+// failure to list the databases at all is an error the caller must treat as
+// fail-closed.
 func discoverPrefixMap(ctx context.Context, tx DBTX) (*prefixMap, error) {
 	selfDB, err := currentDatabase(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	dbs, err := listDatabases(ctx, tx)
+	dbs, err := listConfigDatabases(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +176,14 @@ func currentDatabase(ctx context.Context, tx DBTX) (string, error) {
 	return name.String, nil
 }
 
-func listDatabases(ctx context.Context, tx DBTX) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, "SHOW DATABASES")
+// listConfigDatabases returns the sorted names of the databases that have a
+// config table. It filters server-side instead of probing every database
+// because the server logs a warning for each query against a missing table,
+// even when the client ignores the error. DISTINCT keeps each name unique: a
+// repeated name would make a rig look ambiguous with itself.
+func listConfigDatabases(ctx context.Context, tx DBTX) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		"SELECT DISTINCT table_schema FROM information_schema.tables WHERE table_name = 'config'")
 	if err != nil {
 		return nil, fmt.Errorf("discover prefixes: list databases: %w", err)
 	}
@@ -195,9 +203,10 @@ func listDatabases(ctx context.Context, tx DBTX) ([]string, error) {
 	return out, nil
 }
 
-// readIssuePrefix reads one database's config.issue_prefix. A database without
-// a readable config table is not a beads rig, so the miss is reported as
-// "not found" rather than an error.
+// readIssuePrefix reads one database's config.issue_prefix. The caller only
+// passes databases listed as having a config table, but one can be dropped
+// between the listing and this read, so any failure is reported as "not found"
+// rather than an error that would fail the whole discovery.
 //
 //nolint:gosec // G201: dbName is allowlist-validated by externalDBNameRE and backtick-quoted.
 func readIssuePrefix(ctx context.Context, tx DBTX, dbName string) (string, bool) {
